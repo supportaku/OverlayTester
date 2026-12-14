@@ -1,7 +1,10 @@
 package com.testing.overlaymenu
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -9,7 +12,9 @@ import android.os.Build
 import android.os.IBinder
 import android.view.*
 import android.widget.TextView
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.app.NotificationCompat
 import kotlin.math.abs
 
 class FloatingMenuService : Service() {
@@ -17,6 +22,7 @@ class FloatingMenuService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var floatingView: View
     private lateinit var crosshairView: View
+    private var isViewsAdded = false
 
     // State seluruh fitur menu
     private val featureStates = mutableMapOf(
@@ -32,8 +38,14 @@ class FloatingMenuService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return START_STICKY
+    }
+
     override fun onCreate() {
         super.onCreate()
+        startForegroundNotification()
+
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val layoutFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -46,13 +58,17 @@ class FloatingMenuService : Service() {
         // 1. Setup Crosshair Presisi di Tengah Layar (Tidak menghalangi sentuhan)
         setupCenterCrosshair(layoutFlag)
 
-        // 2. Setup Floating Popup Menu
-        floatingView = LayoutInflater.from(this).inflate(R.layout.layout_floating_menu, null)
+        // 2. Bungkus Context dengan Tema AppCompat agar SwitchCompat tidak crash
+        val themedContext = ContextThemeWrapper(this, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
+        floatingView = LayoutInflater.from(themedContext).inflate(R.layout.layout_floating_menu, null)
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             layoutFlag,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -60,7 +76,13 @@ class FloatingMenuService : Service() {
             y = 120
         }
 
-        windowManager.addView(floatingView, params)
+        try {
+            windowManager.addView(floatingView, params)
+            isViewsAdded = true
+        } catch (e: Exception) {
+            stopSelf()
+            return
+        }
 
         // Hubungkan semua 8 tombol
         setupSwitch(R.id.swAimbot, R.id.txtAimbot, "SUPER AIMBOT", "aimbot")
@@ -97,6 +119,32 @@ class FloatingMenuService : Service() {
         })
     }
 
+    private fun startForegroundNotification() {
+        val channelId = "overlay_service_channel"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "Overlay Menu Service",
+                NotificationManager.IMPORTANCE_LOW
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setContentTitle("Overlay Tester Aktif")
+            .setContentText("Jendela menu melayang sedang berjalan")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1001, notification)
+        }
+    }
+
     private fun setupCenterCrosshair(layoutFlag: Int) {
         crosshairView = View(this).apply {
             background = GradientDrawable().apply {
@@ -111,12 +159,16 @@ class FloatingMenuService : Service() {
             18, 18,
             layoutFlag,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, // Sentuhan tembus 100%
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.CENTER
         }
-        windowManager.addView(crosshairView, chParams)
+        try {
+            windowManager.addView(crosshairView, chParams)
+        } catch (_: Exception) {
+        }
     }
 
     private fun setupSwitch(switchId: Int, textId: Int, label: String, key: String) {
@@ -130,7 +182,6 @@ class FloatingMenuService : Service() {
     }
 
     private fun updateVisualHelpers() {
-        // Tampilkan titik crosshair merah presisi di tengah layar jika fitur Aim aktif
         val anyAimActive = featureStates["aimbot"] == true ||
                 featureStates["aimlock"] == true ||
                 featureStates["aimhead"] == true ||
@@ -138,10 +189,11 @@ class FloatingMenuService : Service() {
 
         crosshairView.visibility = if (anyAimActive) View.VISIBLE else View.GONE
 
-        // Jika AIM HEAD aktif, geser posisi crosshair sedikit ke atas untuk kalibrasi kepala
         val params = crosshairView.layoutParams as WindowManager.LayoutParams
         params.y = if (featureStates["aimhead"] == true) -14 else 0
-        windowManager.updateViewLayout(crosshairView, params)
+        if (isViewsAdded) {
+            windowManager.updateViewLayout(crosshairView, params)
+        }
     }
 
     private fun createDragTouchListener(
@@ -172,7 +224,9 @@ class FloatingMenuService : Service() {
                             moved = true
                             params.x = initialX + dx
                             params.y = initialY + dy
-                            windowManager.updateViewLayout(floatingView, params)
+                            if (isViewsAdded) {
+                                windowManager.updateViewLayout(floatingView, params)
+                            }
                         }
                         return true
                     }
@@ -188,7 +242,13 @@ class FloatingMenuService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::floatingView.isInitialized) windowManager.removeView(floatingView)
-        if (::crosshairView.isInitialized) windowManager.removeView(crosshairView)
+        if (isViewsAdded) {
+            try {
+                if (::floatingView.isInitialized) windowManager.removeView(floatingView)
+                if (::crosshairView.isInitialized) windowManager.removeView(crosshairView)
+            } catch (_: Exception) {
+            }
+            isViewsAdded = false
+        }
     }
 }
