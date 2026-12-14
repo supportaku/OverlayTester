@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Izin jendela melayang di atas aplikasi lain -->
+    <!-- Izin jendela melayang & Foreground Service (Wajib Android 8 - 14+) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -18,11 +21,16 @@
             </intent-filter>
         </activity>
 
-        <!-- Service Floating Popup Menu -->
+        <!-- Service Floating Popup Menu dengan Foreground Service -->
         <service
             android:name=".FloatingMenuService"
             android:enabled="true"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating overlay control panel" />
+        </service>
 
         <!-- Service Penguji Gestur Sentuhan (Sensitivitas Layar) -->
         <service
